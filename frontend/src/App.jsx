@@ -888,7 +888,8 @@ function App() {
             </button>
             {user ? (
               <button className="design-signin" onClick={requestSignOut}>
-                {user.name} · Sign out
+                <span className="account-name">{user.name}</span>
+                <span className="account-signout">· Sign out</span>
               </button>
             ) : (
               <>
