@@ -2399,6 +2399,9 @@ html[data-theme="dark"] .design-create .option-field select {
   background: #e7e8e2;
   color: var(--muted);
 }
+html[data-theme="dark"] .secondary-view .status-pill.expired {
+  color: var(--ink-fg);
+}
 .secondary-view .empty-state {
   min-height: 120px;
 }
