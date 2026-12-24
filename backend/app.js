@@ -25,6 +25,7 @@ app.use(cookieParser());
 app.get('/',(req,res)=>{
   res.send('URL shortener is running');
 })
+app.get('/health', (req, res) => res.json({ status: 'ok' }));
 app.use('/api/urls', urlRoutes);
 app.use('/api/auth', authRoutes);
 app.use("/api/analytics", analyticsRoutes);

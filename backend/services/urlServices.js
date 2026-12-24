@@ -38,10 +38,12 @@ const createShortUrl = async (
   throw new Error("Failed to generate a unique short code");
 };
 
-const addClickJob = async (shortCode) => {
+const addClickJob = async (shortCode, visitorId, clickedAt) => {
   try {
     await clickQueue.add("record-click", {
       shortCode,
+      visitorId,
+      clickedAt,
     });
   } catch (err) {
     console.error("Failed to add click job:", err.message);
@@ -68,10 +70,6 @@ const getOriginalUrl = async (shortCode) => {
         throw new Error("Invalid cached URL");
       }
 
-      // Send click event to BullMQ
-      await addClickJob(shortCode);
-
-      console.log("Cache HIT:", shortCode);
       return { original_url: parsedCache.original_url };
     } catch (err) {
       console.error("Redis cache validation failed:", err.message);
@@ -91,7 +89,6 @@ const getOriginalUrl = async (shortCode) => {
   if (!urlData) {
     return null;
   }
-  await addClickJob(shortCode);
   // 4. Cache MISS or outdated cache
   const cacheTTL = urlData.expires_at
     ? Math.min(
@@ -116,8 +113,6 @@ const getOriginalUrl = async (shortCode) => {
       console.error("Redis cache write failed:", err.message);
     }
   }
-
-  console.log("Cache MISS:", shortCode);
 
   return { original_url: urlData.original_url };
 };
@@ -157,7 +152,8 @@ const getMyUrls = async (userId, page, limit, search, status) => {
 
   const result = await pool.query(
     `SELECT id, original_url, short_code,
-                click_count, created_at, expires_at
+                click_count, created_at, expires_at,
+                (SELECT COUNT(*)::int FROM link_visitors v WHERE v.url_id = urls.id) AS unique_visitors
          FROM urls
          WHERE ${whereClause}
          ORDER BY created_at DESC, id DESC
@@ -238,6 +234,7 @@ const deleteUrl = async (shortCode, userId) => {
 };
 
 module.exports = {
+  addClickJob,
   createShortUrl,
   getOriginalUrl,
   getMyUrls,

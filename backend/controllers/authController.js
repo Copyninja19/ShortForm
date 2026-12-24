@@ -1,5 +1,6 @@
 const { registerUser, loginUser,getUserById } = require("../services/authServices");
 const jwt = require("jsonwebtoken");
+const { sessionSeconds, cookieOptions } = require("../utils/sessionCookie");
 
 const register = async (req, res, next) => {
   try {
@@ -79,14 +80,12 @@ const login = async (req, res, next) => {
     }
 
     const token = jwt.sign({ sub: String(user.id) }, process.env.JWT_SECRET, {
-      expiresIn: "7d",
+      expiresIn: sessionSeconds,
     });
 
     res.cookie("token", token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
+      ...cookieOptions,
+      maxAge: sessionSeconds * 1000,
     });
 
     return res.status(200).json({
@@ -116,11 +115,7 @@ const getProfile = async (req, res, next) => {
 };
 
 const logout = (req, res) => {
-    res.clearCookie("token", {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: process.env.NODE_ENV === "production" ? "none" : "lax"
-    });
+    res.clearCookie("token", cookieOptions);
 
     return res.status(200).json({
         message: "Logout successful"

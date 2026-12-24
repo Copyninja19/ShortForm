@@ -14,7 +14,7 @@ const connectDB = async () => {
     } catch (err) {
         // Handle connection failure
         console.error('Database connection failed:', err.message);
-        process.exit(1);
+        throw err;
     }
 };
 

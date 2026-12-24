@@ -1,20 +1,34 @@
 const { redisClient } = require("../config/redis");
 const { randomUUID } = require("crypto");
-const recordClick = async (shortCode, jobId, clickedAt = new Date()) => {
+const recordClick = async (shortCode, jobId, clickedAt = new Date(), visitorId) => {
   const day = new Date(clickedAt).toISOString().slice(0, 10); // UTC day of the click
   const dedupeKey = `click:processed:${jobId}`;
   const counterKey = "clicks:pending";
 
   const script = `
     if redis.call("SET", KEYS[1], "1", "NX", "EX", 86400) then
-      return redis.call("HINCRBY", KEYS[2], ARGV[1], 1)
+      local count = redis.call("HINCRBY", KEYS[2], ARGV[1], 1)
+      if ARGV[2] ~= "" then
+        local previous = redis.call("HGET", KEYS[2], ARGV[2])
+        local first = ARGV[3]
+        local last = ARGV[3]
+        if previous then
+          local oldFirst, oldLast = string.match(previous, "^(.+)|(.+)$")
+          if oldFirst and oldLast then
+            if oldFirst < first then first = oldFirst end
+            if oldLast > last then last = oldLast end
+          end
+        end
+        redis.call("HSET", KEYS[2], ARGV[2], first .. "|" .. last)
+      end
+      return count
     end
     return 0
   `;
 
   await redisClient.eval(script, {
     keys: [dedupeKey, counterKey],
-    arguments: [`${day}|${shortCode}`],
+    arguments: [`${day}|${shortCode}`, visitorId ? `v|${shortCode}|${visitorId}` : "", new Date(clickedAt).toISOString()],
   });
 };
 

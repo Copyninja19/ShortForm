@@ -1,6 +1,7 @@
 const { pool } = require("../config/db");
 const { redisClient } = require("../config/redis");
 const { takeBatchSnapshot } = require("../batch/clickBatch");
+const { parseClickBatch } = require("../batch/parseClickBatch");
 
 let isFlushing = false;
 
@@ -17,19 +18,8 @@ const flushClickBatch = async () => {
 
     const { batchId, clicks } = batch;
 
-    // Convert Redis data into arrays
-    const fallbackDay = new Date().toISOString().slice(0, 10);
-    const shortCodes = [];
-    const days = [];
-    const counts = [];
-
-    for (let i = 0; i < clicks.length; i += 2) {
-      const field = clicks[i];
-      const m = /^(\d{4}-\d{2}-\d{2})\|(.+)$/.exec(field);
-      days.push(m ? m[1] : fallbackDay); // old-format fields from before deploy
-      shortCodes.push(m ? m[2] : field);
-      counts.push(Number(clicks[i + 1]));
-    }
+    const { shortCodes, days, counts, visitorCodes, visitorIds, firstSeen, lastSeen } =
+      parseClickBatch(clicks);
 
     client = await pool.connect();
 
@@ -45,7 +35,7 @@ const flushClickBatch = async () => {
 
     if (result.rowCount > 0) {
       // Lifetime total. Aggregate first, because a code can now appear on several days.
-      await client.query(
+      if (shortCodes.length) await client.query(
         `UPDATE urls AS u
    SET click_count = u.click_count + v.clicks
    FROM (
@@ -58,7 +48,7 @@ const flushClickBatch = async () => {
       );
 
       // Daily history, in the same transaction so the two totals can't drift apart
-      await client.query(
+      if (shortCodes.length) await client.query(
         `INSERT INTO url_daily_clicks (url_id, day, clicks)
    SELECT u.id, v.day, SUM(v.clicks)::int
    FROM unnest($1::text[], $2::date[], $3::int[]) AS v(short_code, day, clicks)
@@ -67,6 +57,18 @@ const flushClickBatch = async () => {
    ON CONFLICT (url_id, day)
    DO UPDATE SET clicks = url_daily_clicks.clicks + EXCLUDED.clicks`,
         [shortCodes, days, counts],
+      );
+      if (visitorCodes.length) await client.query(
+        `INSERT INTO link_visitors (url_id, visitor_id, first_seen, last_seen)
+         SELECT u.id, v.visitor_id, MIN(v.first_seen), MAX(v.last_seen)
+         FROM unnest($1::text[], $2::uuid[], $3::timestamptz[], $4::timestamptz[])
+           AS v(short_code, visitor_id, first_seen, last_seen)
+         JOIN urls u ON u.short_code = v.short_code
+         GROUP BY u.id, v.visitor_id
+         ON CONFLICT (url_id, visitor_id) DO UPDATE SET
+           first_seen = LEAST(link_visitors.first_seen, EXCLUDED.first_seen),
+           last_seen = GREATEST(link_visitors.last_seen, EXCLUDED.last_seen)`,
+        [visitorCodes, visitorIds, firstSeen, lastSeen],
       );
     }
 

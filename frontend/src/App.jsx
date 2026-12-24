@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowDownRight,
   ArrowLeft,
@@ -18,12 +18,13 @@ import {
   Sparkles,
   Sun,
   Moon,
+  Menu,
   Trash2,
   X,
 } from "lucide-react";
 import { buildChartGeometry } from "./chartGeometry.js";
 
-const API = (import.meta.env.VITE_API_URL || "http://localhost:5050").replace(
+const API = (import.meta.env.VITE_API_URL || "/api").replace(
   /\/$/,
   "",
 );
@@ -37,7 +38,7 @@ const formatDate = (value) =>
         year: "numeric",
       }).format(new Date(value))
     : "—";
-const shortUrl = (code) => `${API}/${encodeURIComponent(code)}`;
+const shortUrl = (code) => `${window.location.origin}/s/${encodeURIComponent(code)}`;
 
 const chartDate = (value) => {
   const date = new Date(`${String(value).slice(0, 10)}T00:00:00Z`);
@@ -45,7 +46,6 @@ const chartDate = (value) => {
 };
 
 function ClickChart({ daily = [], range }) {
-  console.log("[ClickChart] daily data", daily);
   const width = 600;
   const height = 160;
   const { max, points, path: line, bottom, left, right } = buildChartGeometry(daily, width, height);
@@ -56,7 +56,7 @@ function ClickChart({ daily = [], range }) {
   return (
     <div className="click-chart-wrap">
       <div className="chart-art">
-        <svg viewBox={`0 0 ${width} ${height}`} width="100%" height="160" style={{ display: "block" }} role="group" aria-label={`Daily clicks chart, vertical scale from 0 to ${max}`}>
+        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" width="100%" height="160" style={{ display: "block" }} role="group" aria-label={`Daily clicks chart, vertical scale from 0 to ${max}`}>
           <defs>
             <linearGradient id="click-chart-gradient" x1="0" x2="0" y1="0" y2="1">
               <stop offset="0%" style={{ stopColor: "var(--acc)" }} stopOpacity=".3" />
@@ -105,7 +105,13 @@ function LifetimeDropdown({ value, onChange, allowKeep = false }) {
   );
   const rootRef = useRef(null);
   const triggerRef = useRef(null);
+  const listRef = useRef(null);
+  const listId = useId();
   const selected = options.find((item) => item.value === value) || options[0];
+
+  useEffect(() => {
+    if (open) listRef.current?.focus();
+  }, [open]);
 
   useEffect(() => {
     const closeOutside = (event) => {
@@ -133,10 +139,11 @@ function LifetimeDropdown({ value, onChange, allowKeep = false }) {
         (current) => (current + direction + options.length) % options.length,
       );
       setOpen(true);
-    } else if (event.key === "Enter" && open) {
+    } else if ((event.key === "Enter" || event.key === " ") && open) {
       event.preventDefault();
       onChange(options[activeIndex].value);
       setOpen(false);
+      triggerRef.current?.focus();
     } else if (
       event.key === "Enter" ||
       event.key === " " ||
@@ -154,14 +161,19 @@ function LifetimeDropdown({ value, onChange, allowKeep = false }) {
   }
 
   return (
-    <div className={`lifetime-dropdown ${open ? "is-open" : ""}`} ref={rootRef}>
+    <div className={`lifetime-dropdown ${open ? "is-open" : ""}`} ref={rootRef}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
       <button
         ref={triggerRef}
         type="button"
         className="lifetime-trigger"
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
+        aria-controls={open ? listId : undefined}
+        onClick={() => {
+          if (!open) setActiveIndex(Math.max(0, options.findIndex((item) => item.value === value)));
+          setOpen((current) => !current);
+        }}
         onKeyDown={handleKeyDown}
       >
         <span className="lifetime-muted">Expires</span>
@@ -173,12 +185,15 @@ function LifetimeDropdown({ value, onChange, allowKeep = false }) {
         />
       </button>
       {open && (
-        <ul className="lifetime-menu" role="listbox" aria-label="Link lifetime">
+        <ul ref={listRef} id={listId} className="lifetime-menu" role="listbox" aria-label="Link lifetime"
+          tabIndex={-1} aria-activedescendant={`${listId}-${activeIndex}`} onKeyDown={handleKeyDown}>
           {options.map((option, index) => (
             <li key={option.value || "keep-current"}>
               <button
                 type="button"
                 role="option"
+                id={`${listId}-${index}`}
+                tabIndex={-1}
                 aria-selected={option.value === value}
                 className={`lifetime-option ${option.value === value ? "is-selected" : ""} ${activeIndex === index ? "is-active" : ""}`}
                 onMouseEnter={() => setActiveIndex(index)}
@@ -204,20 +219,37 @@ function LifetimeDropdown({ value, onChange, allowKeep = false }) {
 
 async function api(path, options = {}) {
   let response;
+  const requestId = Symbol();
+  const waking = window.setTimeout(() => {
+    window.dispatchEvent(new CustomEvent("api-waking", { detail: requestId }));
+  }, 3000);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (options.signal?.aborted) abort();
+  options.signal?.addEventListener("abort", abort, { once: true });
+  let timedOut = false;
+  const timeout = window.setTimeout(() => { timedOut = true; abort(); }, 45000);
   try {
-    response = await fetch(`${API}${path}`, {
+    response = await fetch(`${API}${path.replace(/^\/api(?=\/|$)/, "")}`, {
       credentials: "include",
       ...options,
+      signal: controller.signal,
       headers: {
         ...(options.body ? { "Content-Type": "application/json" } : {}),
         ...options.headers,
       },
     });
   } catch (error) {
+    if (timedOut) throw new Error("The server took too long to respond. Please try again.");
     if (error.name === "AbortError") throw error;
     throw new Error(
       `Could not reach the API at ${API}. Check that the backend is running and allows this frontend origin.`,
     );
+  } finally {
+    window.clearTimeout(waking);
+    window.clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", abort);
+    window.dispatchEvent(new CustomEvent("api-finished", { detail: requestId }));
   }
   let data = {};
   try {
@@ -227,9 +259,11 @@ async function api(path, options = {}) {
   }
   if (!response.ok) {
     const details = data.errors?.map((item) => item.message).join(" ");
-    throw new Error(
+    const error = new Error(
       details || data.message || `Request failed (${response.status})`,
     );
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -502,12 +536,17 @@ function AuthModal({ mode, setMode, onClose, onSuccess }) {
 
 function App() {
   const [user, setUser] = useState(null);
+  const [sessionLoading, setSessionLoading] = useState(true);
+  const [sessionError, setSessionError] = useState("");
+  const [sessionAttempt, setSessionAttempt] = useState(0);
+  const [wakingRequests, setWakingRequests] = useState(() => new Set());
   const [view, setViewState] = useState(() =>
     ["home", "links", "analytics"].includes(location.hash.slice(1))
       ? location.hash.slice(1)
       : "home",
   );
   const [modal, setModal] = useState(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [stats, setStats] = useState({ total_links: 0, total_clicks: 0 });
   const [chartRange, setChartRange] = useState("7");
   const [topLinks, setTopLinks] = useState([]);
@@ -547,6 +586,7 @@ function App() {
   );
 
   function setView(nextView) {
+    setMenuOpen(false);
     setViewState(nextView);
     if (window.location.hash !== `#${nextView}`)
       window.location.hash = nextView;
@@ -558,16 +598,47 @@ function App() {
   }
 
   useEffect(() => {
+    const start = (event) => setWakingRequests((current) => new Set(current).add(event.detail));
+    const finish = (event) => setWakingRequests((current) => {
+      if (!current.has(event.detail)) return current;
+      const next = new Set(current);
+      next.delete(event.detail);
+      return next;
+    });
+    window.addEventListener("api-waking", start);
+    window.addEventListener("api-finished", finish);
+    return () => {
+      window.removeEventListener("api-waking", start);
+      window.removeEventListener("api-finished", finish);
+    };
+  }, []);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.classList.toggle("dark", theme === "dark");
     localStorage.setItem("shortform-theme", theme);
   }, [theme]);
 
   useEffect(() => {
-    api("/api/auth/me")
-      .then((result) => setUser(result.user))
-      .catch(() => setUser(null));
-  }, []);
+    let active = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 45000);
+    api("/api/auth/me", { signal: controller.signal })
+      .then((result) => { if (active) setUser(result.user); })
+      .catch((error) => {
+        if (active) {
+          setUser(null);
+          if (error.status !== 401 && error.status !== 404) {
+            setSessionError("The API could not be reached. You can still browse the app.");
+          }
+        }
+      })
+      .finally(() => {
+        window.clearTimeout(timeout);
+        if (active) setSessionLoading(false);
+      });
+    return () => { active = false; window.clearTimeout(timeout); controller.abort(); };
+  }, [sessionAttempt]);
 
   useEffect(() => {
     const syncView = () => {
@@ -581,15 +652,18 @@ function App() {
 
   useEffect(() => {
     if (!user) return;
+    const controller = new AbortController();
     Promise.all([
-      api(`/api/analytics/overview?range=${chartRange}`),
-      api("/api/analytics/top-links"),
+      api(`/api/analytics/overview?range=${chartRange}`, { signal: controller.signal }),
+      api("/api/analytics/top-links", { signal: controller.signal }),
     ])
       .then(([overview, top]) => {
+        if (controller.signal.aborted) return;
         setStats(overview);
         setTopLinks(top);
       })
-      .catch((error) => notify(error.message));
+      .catch((error) => { if (error.name !== "AbortError") notify(error.message); });
+    return () => controller.abort();
   }, [user, created, view, chartRange]);
 
   useEffect(() => {
@@ -774,9 +848,16 @@ function App() {
     expired: link.expires_at && new Date(link.expires_at) <= new Date(),
   }));
 
+  if (sessionLoading) {
+    return <div className="session-loading" role="status">
+      {wakingRequests.size ? "Waking up the server…" : "Loading your session…"}
+    </div>;
+  }
+
   return (
     <div className="app-shell min-h-screen">
       <main className="main-content min-h-screen">
+        {wakingRequests.size > 0 && <div className="session-notice" role="status">Waking up the server…</div>}
         <header className="design-header">
           <Brand />
           <nav className="design-nav" aria-label="Main navigation">
@@ -802,6 +883,9 @@ function App() {
             >
               {theme === "light" ? <Moon size={18} /> : <Sun size={18} />}
             </button>
+            <button className="mobile-menu-toggle" aria-label="Toggle navigation menu" aria-expanded={menuOpen} aria-controls="mobile-navigation" onClick={() => setMenuOpen(!menuOpen)}>
+              {menuOpen ? <X size={20} /> : <Menu size={20} />}
+            </button>
             {user ? (
               <button className="design-signin" onClick={requestSignOut}>
                 {user.name} · Sign out
@@ -823,7 +907,22 @@ function App() {
               </>
             )}
           </div>
+          {menuOpen && <nav id="mobile-navigation" className="mobile-navigation" aria-label="Mobile navigation">
+            {[["home", "Overview"], ["links", "My links"], ["analytics", "Analytics"]].map(([id, label]) =>
+              <button key={id} onClick={() => setView(id)}>{label}</button>)}
+            {!user && <button onClick={() => { setMenuOpen(false); setModal("login"); }}>Sign in</button>}
+            {!user && <button onClick={() => { setMenuOpen(false); setModal("register"); }}>Create account</button>}
+            {user && <button onClick={() => { setMenuOpen(false); requestSignOut(); }}>Sign out</button>}
+          </nav>}
         </header>
+        {sessionError && <div className="session-notice" role="status">
+          <span>{sessionError}</span>
+          <button onClick={() => {
+            setSessionError("");
+            setSessionLoading(true);
+            setSessionAttempt((attempt) => attempt + 1);
+          }}>Retry connection</button>
+        </div>}
 
         {view === "home" && (
           <section key={view} className="page-view page-view-enter">
@@ -1110,6 +1209,7 @@ function App() {
                     <th>SHORT LINK</th>
                     <th>DESTINATION</th>
                     <th>CLICKS</th>
+                    <th>UNIQUE VISITORS</th>
                     <th>CREATED</th>
                     <th>STATUS</th>
                     <th />
@@ -1118,14 +1218,14 @@ function App() {
                 <tbody>
                   {!user ? (
                     <tr>
-                      <td colSpan="6" className="empty-state">
+                      <td colSpan="7" className="empty-state">
                         Sign in to see your links.
                       </td>
                     </tr>
                   ) : activeLinks.length ? (
                     activeLinks.map((link) => (
                       <tr key={link.short_code}>
-                        <td>
+                        <td className="link-short-cell">
                           <a
                             className="table-link"
                             href={shortUrl(link.short_code)}
@@ -1141,8 +1241,9 @@ function App() {
                         >
                           {link.original_url}
                         </td>
-                        <td>{formatCount(link.click_count)}</td>
-                        <td>{formatDate(link.created_at)}</td>
+                        <td data-label="Clicks">{formatCount(link.click_count)}</td>
+                        <td data-label="Unique visitors">{formatCount(link.unique_visitors)}</td>
+                        <td data-label="Created">{formatDate(link.created_at)}</td>
                         <td>
                           <span
                             className={`status-pill ${link.expired ? "expired" : ""}`}
@@ -1170,7 +1271,7 @@ function App() {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan="6" className="empty-state">
+                      <td colSpan="7" className="empty-state">
                         No links found. Make one from the overview.
                       </td>
                     </tr>
@@ -1282,6 +1383,11 @@ function App() {
                     <strong>{formatCount(stats.total_clicks)}</strong>
                     <span>across every link</span>
                   </article>
+                  <article className="analytics-total analytics-total-light">
+                    <span className="stat-label">UNIQUE VISITORS</span>
+                    <strong>{formatCount(stats.unique_visitors)}</strong>
+                    <span>estimated browsers since tracking began</span>
+                  </article>
                 </div>
                 <div className="analytics-lower">
                   <div>
@@ -1358,6 +1464,10 @@ function App() {
                           <div>
                             <span className="stat-label">CLICKS</span>
                             <strong>{formatCount(detail.click_count)}</strong>
+                          </div>
+                          <div>
+                            <span className="stat-label">UNIQUE VISITORS</span>
+                            <strong>{formatCount(detail.unique_visitors)}</strong>
                           </div>
                           <div>
                             <span className="stat-label">CREATED</span>

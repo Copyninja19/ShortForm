@@ -4,7 +4,7 @@ const { pool } = require("../config/db");
 const getOverview = async (req, res) => {
   try {
     const range = req.query.range ?? "7";
-    if (!["7", "30", "all"].includes(String(range))) {
+    if (!["7", "30", "all"].includes(range)) {
       return res.status(400).json({ message: "Range must be 7, 30, or all" });
     }
 
@@ -31,14 +31,23 @@ const getOverview = async (req, res) => {
     const [totals, daily] = await Promise.all([
       pool.query(
       `SELECT
-         COUNT(*) AS total_links,
-         COALESCE(SUM(click_count), 0) AS total_clicks
+         COUNT(*)::int AS total_links,
+         COALESCE(SUM(click_count), 0)::int AS total_clicks,
+         (SELECT COUNT(DISTINCT v.visitor_id)::int
+          FROM link_visitors v JOIN urls owned ON owned.id = v.url_id
+          WHERE owned.user_id = $1) AS unique_visitors,
+         (SELECT COUNT(DISTINCT v.visitor_id)::int
+          FROM link_visitors v JOIN urls owned ON owned.id = v.url_id
+          WHERE owned.user_id = $1
+            AND ($2::int IS NULL OR v.last_seen >=
+              (((now() AT TIME ZONE 'UTC')::date - ($2::int - 1))::timestamp AT TIME ZONE 'UTC'))
+         ) AS unique_visitors_in_range
        FROM urls
        WHERE user_id = $1`,
-        [userId],
+        [userId, range === "all" ? null : days],
       ),
       pool.query(
-        `SELECT d::date AS day, COALESCE(SUM(c.clicks), 0)::int AS clicks
+        `SELECT to_char(d, 'YYYY-MM-DD') AS day, COALESCE(SUM(c.clicks), 0)::int AS clicks
          FROM generate_series(
            ((now() AT TIME ZONE 'UTC')::date - ($2::int - 1))::timestamp,
            (now() AT TIME ZONE 'UTC')::date::timestamp,
@@ -73,7 +82,8 @@ const getLinkAnalytics = async (req, res) => {
          id,
          short_code,
          original_url,
-         click_count,
+         click_count::int AS click_count,
+         (SELECT COUNT(*)::int FROM link_visitors v WHERE v.url_id = urls.id) AS unique_visitors,
          created_at,
          expires_at
        FROM urls
@@ -99,7 +109,7 @@ const getTopLinks = async (req, res) => {
       `SELECT
          short_code,
          original_url,
-         click_count,
+         click_count::int AS click_count,
          created_at
        FROM urls
        WHERE user_id = $1

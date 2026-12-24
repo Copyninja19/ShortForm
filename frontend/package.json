@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "contrast": "node scripts/contrast.mjs",
-    "test:chart": "node --test scripts/chart-geometry.test.mjs"
+    "test:chart": "node --test scripts/chart-geometry.test.mjs",
+    "test": "node --test scripts/chart-geometry.test.mjs",
+    "lint": "node scripts/check-source.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

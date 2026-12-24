@@ -1,6 +1,5 @@
 const { Worker } = require("bullmq");
 const IORedis = require("ioredis");
-const { pool } = require("../config/db");
 const { recordClick } = require("../batch/clickBatch");
 
 const connection = new IORedis(process.env.REDIS_URL, {
@@ -10,10 +9,9 @@ const connection = new IORedis(process.env.REDIS_URL, {
 const clickWorker = new Worker(
   "click-tracking",
   async (job) => {
-    const { shortCode } = job.data;
-    await recordClick(shortCode, job.id);
+    const { shortCode, visitorId, clickedAt } = job.data;
+    await recordClick(shortCode, job.id, clickedAt, visitorId);
 
-    console.log("Click added to pending batch:", shortCode);
   },
   { connection },
 );

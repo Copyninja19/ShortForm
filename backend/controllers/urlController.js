@@ -1,5 +1,6 @@
 const {
   createShortUrl,
+  addClickJob,
   getOriginalUrl,
   getMyUrls,
   updateUrl,
@@ -8,6 +9,7 @@ const {
 const validateAlias = require("../utils/validateAlias");
 const validateUrl = require("../utils/validateUrls");
 const calculateExpiry = require("../utils/calculateExpiry");
+const { randomUUID } = require("crypto");
 
 const shortenUrl = async (req, res, next) => {
   try {
@@ -97,6 +99,24 @@ const redirectUrl = async (req, res, next) => {
         message: "Url not found or expired",
       });
     }
+
+    let visitorId;
+    try {
+      if (req.method === "GET") {
+        const existing = req.cookies?.sf_vid;
+        visitorId = typeof existing === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(existing)
+          ? existing : randomUUID();
+        if (visitorId !== existing) {
+          res.cookie("sf_vid", visitorId, {
+            httpOnly: true, secure: process.env.NODE_ENV === "production",
+            sameSite: "lax", maxAge: 365 * 24 * 60 * 60 * 1000, path: "/",
+          });
+        }
+      }
+    } catch (err) {
+      console.error("Visitor cookie creation failed:", err.message);
+    }
+    void addClickJob(shortCode, visitorId, new Date().toISOString());
 
     res.set("Cache-Control", "no-store");
 

@@ -20,7 +20,7 @@ function parseVariables(block, theme) {
 
 const themes = {
   light: parseVariables(lightBlock, "light"),
-  dark: parseVariables(darkBlock, "dark"),
+  dark: new Map([...parseVariables(lightBlock, "light"), ...parseVariables(darkBlock, "dark")]),
 };
 const used = new Set(
   [...css.matchAll(/var\(\s*--([\w-]+)/g)].map((match) => match[1]),
@@ -87,15 +87,13 @@ const tokenPairs = [
   ["inkfg on ink", "ink-fg", "ink"],
   ["acc on surface", "acc", "surface"],
   ["acc on bg", "acc", "bg"],
-];
-const fixedPairs = [
-  ["#fff on coral button #c93c28", "#fff", "#c93c28"],
-  ["#fff on coral button #a82d1c", "#fff", "#a82d1c"],
-  ["#fff on CTA #c83b27", "#fff", "#c83b27"],
-  ["#fff on CTA #a42b1a", "#fff", "#a42b1a"],
+  ["coral button start", "coral-fg", "coral-start"],
+  ["coral button end", "coral-fg", "coral-end"],
+  ["coral button hover", "coral-fg", "coral-hover"],
 ];
 
 for (const [theme, vars] of Object.entries(themes)) {
+  for (const name of vars.keys()) resolve(name, vars);
   for (const [label, foreground, background] of tokenPairs) {
     try {
       const ratio = contrast(
@@ -112,15 +110,6 @@ for (const [theme, vars] of Object.entries(themes)) {
       console.error(`${theme}: ${label}: ${error.message}`);
       failed = true;
     }
-  }
-  for (const [label, foreground, background] of fixedPairs) {
-    const ratio = contrast(foreground, background);
-    if (ratio < 4.5) {
-      console.error(
-        `${theme}: ${label} is ${ratio.toFixed(2)}:1 (needs 4.5:1).`,
-      );
-      failed = true;
-    } else console.log(`${theme}: ${label} ${ratio.toFixed(2)}:1`);
   }
 }
 if (failed) process.exit(1);
