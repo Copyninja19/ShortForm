@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://short-form-sigma.vercel.app/sitemap.xml
